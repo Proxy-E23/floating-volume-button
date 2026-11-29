@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Botón de volumen flotante</string>
+    <string name="toast_enabled">Botón flotante activado</string>
+    <string name="toast_disabled">Botón flotante desactivado</string>
+    <string name="toast_permission">Activa \"Mostrar sobre otras apps\" y abre la app de nuevo</string>
+    <string name="notification_channel">Botón de volumen</string>
+    <string name="notification_title">El botón de volumen flotante está activo</string>
+    <string name="notification_text">Abre la app para desactivarlo</string>
+</resources>
