@@ -48,8 +48,11 @@ class FloatingService : Service() {
         var isRunning = false
 
         private const val ACTION_STOP = "com.floatingvolumebutton.STOP"
-        private const val CHANNEL_ID = "volume_button_v2"
-        private const val OLD_CHANNEL_ID = "volume_button"
+        private const val CHANNEL_ID = "volume_button_v3"
+        private val OLD_CHANNEL_IDS = listOf("volume_button", "volume_button_v2")
+        private const val PREFS_NAME = "position"
+        private const val PREF_X = "x"
+        private const val PREF_Y = "y"
 
         private val COLOR_IDLE = 0xCC37474F.toInt()
         private val COLOR_ACTIVE = 0xFF1E88E5.toInt()
@@ -101,6 +104,8 @@ class FloatingService : Service() {
     private var buttonSize = 0
     private var step = 0
 
+    private val prefs by lazy { getSharedPreferences(PREFS_NAME, MODE_PRIVATE) }
+
     private val handler = Handler(Looper.getMainLooper())
     private val autoCollapse = Runnable { collapse() }
 
@@ -132,12 +137,12 @@ class FloatingService : Service() {
 
     private fun startInForeground() {
         val notificationManager = getSystemService(NotificationManager::class.java)
-        notificationManager.deleteNotificationChannel(OLD_CHANNEL_ID)
+        OLD_CHANNEL_IDS.forEach { notificationManager.deleteNotificationChannel(it) }
         notificationManager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.notification_channel),
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_MIN
             )
         )
 
@@ -210,6 +215,7 @@ class FloatingService : Service() {
 
         homeX = (16 * density).toInt()
         homeY = (300 * density).toInt()
+        restorePosition()
         mainParams = overlayParams(homeX, homeY)
         plusParams = overlayParams(0, 0)
         minusParams = overlayParams(0, 0)
@@ -254,7 +260,9 @@ class FloatingService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
+                    if (moved) {
+                        savePosition()
+                    } else {
                         if (expanded) collapse() else expand()
                     }
                     true
@@ -264,6 +272,30 @@ class FloatingService : Service() {
         }
 
         windowManager.addView(mainView, mainParams)
+    }
+
+    /**
+     * Saves where the user left the button. It is stored as a fraction of the
+     * visible area, so it still makes sense if the screen size changes.
+     */
+    private fun savePosition() {
+        val area = usableArea()
+        val maxX = maxOf(1, area.width() - buttonSize)
+        val maxY = maxOf(1, area.height() - buttonSize)
+        prefs.edit()
+            .putFloat(PREF_X, homeX.toFloat() / maxX)
+            .putFloat(PREF_Y, homeY.toFloat() / maxY)
+            .apply()
+    }
+
+    /** Puts the button back where the user left it last time, if there is a saved spot. */
+    private fun restorePosition() {
+        if (!prefs.contains(PREF_X) || !prefs.contains(PREF_Y)) return
+        val area = usableArea()
+        val maxX = maxOf(0, area.width() - buttonSize)
+        val maxY = maxOf(0, area.height() - buttonSize)
+        homeX = (prefs.getFloat(PREF_X, 0f).coerceIn(0f, 1f) * maxX).toInt()
+        homeY = (prefs.getFloat(PREF_Y, 0f).coerceIn(0f, 1f) * maxY).toInt()
     }
 
     /**
