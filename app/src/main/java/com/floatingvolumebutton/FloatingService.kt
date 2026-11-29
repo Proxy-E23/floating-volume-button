@@ -220,9 +220,15 @@ class FloatingService : Service() {
         var touchX = 0f
         var touchY = 0f
         var moved = false
+        var maxX = 0
+        var maxY = 0
         mainView.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
+                    // Limits of the visible area, so the button never "drifts" past an edge
+                    val area = usableArea()
+                    maxX = maxOf(0, area.width() - buttonSize)
+                    maxY = maxOf(0, area.height() - buttonSize)
                     startX = mainParams.x
                     startY = mainParams.y
                     touchX = event.rawX
@@ -239,8 +245,8 @@ class FloatingService : Service() {
                         moved = true
                     }
                     if (moved) {
-                        mainParams.x = startX + dx
-                        mainParams.y = startY + dy
+                        mainParams.x = (startX + dx).coerceIn(0, maxX)
+                        mainParams.y = (startY + dy).coerceIn(0, maxY)
                         homeX = mainParams.x
                         homeY = mainParams.y
                         windowManager.updateViewLayout(mainView, mainParams)
@@ -415,9 +421,25 @@ class FloatingService : Service() {
         }
     }
 
+    /**
+     * Keeps the home spot inside the visible area (for example after rotating the
+     * screen), so the layout is always calculated from where the button really is.
+     */
+    private fun clampHome() {
+        val area = usableArea()
+        val x = homeX.coerceIn(0, maxOf(0, area.width() - buttonSize))
+        val y = homeY.coerceIn(0, maxOf(0, area.height() - buttonSize))
+        if (x != homeX || y != homeY) {
+            homeX = x
+            homeY = y
+            moveMainTo(x, y, animated = false)
+        }
+    }
+
     private fun expand() {
         if (expanded) return
         expanded = true
+        clampHome()
 
         showVolumeLevel()
         setMainStyle(COLOR_ACTIVE, ALPHA_ACTIVE)
