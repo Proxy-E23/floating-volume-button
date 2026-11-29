@@ -4,20 +4,25 @@ import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
@@ -26,16 +31,25 @@ import kotlin.math.abs
 
 /**
  * Shows a discreet floating button. Tapping it makes "+" and "-" slide out
- * from it (one up, one down) to raise or lower the media volume.
+ * from it to raise or lower the media volume. Holding "+" or "-" repeats.
  *
- * The main button never moves when the options open: "+" and "-" live in their
- * own small overlay windows that are added and removed around it. The main
- * button only changes color and shows the current volume level while open.
+ * The options adapt to where the button is on the screen:
+ * - Normal position: "+" above and "-" below (vertical).
+ * - Top or bottom edge (not a corner): a horizontal row "-  main  +".
+ * - Corner: vertical, but the main button steps aside so everything fits.
+ *   The main button returns to its place when the options close.
+ *
+ * "+" and "-" live in their own small overlay windows that are added and
+ * removed around the main button, so the main button never jumps.
  */
 class FloatingService : Service() {
 
     companion object {
         var isRunning = false
+
+        private const val ACTION_STOP = "com.floatingvolumebutton.STOP"
+        private const val CHANNEL_ID = "volume_button_v2"
+        private const val OLD_CHANNEL_ID = "volume_button"
 
         private val COLOR_IDLE = 0xCC37474F.toInt()
         private val COLOR_ACTIVE = 0xFF1E88E5.toInt()
@@ -45,6 +59,16 @@ class FloatingService : Service() {
         private const val REPEAT_DELAY_MS = 400L
         private const val REPEAT_INTERVAL_MS = 100L
     }
+
+    /**
+     * Position of each button relative to the "home" spot of the main button
+     * (the place where the user left it), in pixels.
+     */
+    private class Placement(
+        val mainX: Int, val mainY: Int,
+        val plusX: Int, val plusY: Int,
+        val minusX: Int, val minusY: Int
+    )
 
     private lateinit var windowManager: WindowManager
     private lateinit var audioManager: AudioManager
@@ -63,6 +87,15 @@ class FloatingService : Service() {
     private var minusAttached = false
     private var currentColor = COLOR_IDLE
     private var colorAnimator: ValueAnimator? = null
+    private var mainMoveAnimator: ValueAnimator? = null
+
+    // Where the user left the main button (it may step aside while expanded)
+    private var homeX = 0
+    private var homeY = 0
+
+    // Where "+" and "-" start when they slide out (hidden next to the main button)
+    private var plusHidden = Pair(0f, 0f)
+    private var minusHidden = Pair(0f, 0f)
 
     // Button size and distance between button centers, in pixels
     private var buttonSize = 0
@@ -83,6 +116,11 @@ class FloatingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // The Stop button of the notification
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (!created) {
             startInForeground()
             createButtons()
@@ -93,19 +131,33 @@ class FloatingService : Service() {
     }
 
     private fun startInForeground() {
-        val channelId = "volume_button"
         val notificationManager = getSystemService(NotificationManager::class.java)
+        notificationManager.deleteNotificationChannel(OLD_CHANNEL_ID)
         notificationManager.createNotificationChannel(
             NotificationChannel(
-                channelId,
+                CHANNEL_ID,
                 getString(R.string.notification_channel),
-                NotificationManager.IMPORTANCE_MIN
+                NotificationManager.IMPORTANCE_LOW
             )
         )
-        val notification = Notification.Builder(this, channelId)
+
+        val stopIntent = PendingIntent.getService(
+            this,
+            0,
+            Intent(this, FloatingService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val stopAction = Notification.Action.Builder(
+            Icon.createWithResource(this, R.drawable.ic_stat_volume),
+            getString(R.string.notification_stop),
+            stopIntent
+        ).build()
+
+        val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.notification_title))
             .setContentText(getString(R.string.notification_text))
-            .setSmallIcon(android.R.drawable.ic_lock_silent_mode_off)
+            .setSmallIcon(R.drawable.ic_stat_volume)
+            .addAction(stopAction)
             .build()
 
         if (Build.VERSION.SDK_INT >= 34) {
@@ -156,7 +208,9 @@ class FloatingService : Service() {
         holdToRepeat(plusView, AudioManager.ADJUST_RAISE)
         holdToRepeat(minusView, AudioManager.ADJUST_LOWER)
 
-        mainParams = overlayParams((16 * density).toInt(), (300 * density).toInt())
+        homeX = (16 * density).toInt()
+        homeY = (300 * density).toInt()
+        mainParams = overlayParams(homeX, homeY)
         plusParams = overlayParams(0, 0)
         minusParams = overlayParams(0, 0)
 
@@ -180,12 +234,15 @@ class FloatingService : Service() {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
                     if (abs(dx) > 10 || abs(dy) > 10) {
-                        if (!moved) collapse(animated = false)
+                        // Dragging closes the options; the button keeps where it is
+                        if (!moved) collapse(animated = false, restoreHome = false)
                         moved = true
                     }
                     if (moved) {
                         mainParams.x = startX + dx
                         mainParams.y = startY + dy
+                        homeX = mainParams.x
+                        homeY = mainParams.y
                         windowManager.updateViewLayout(mainView, mainParams)
                     }
                     true
@@ -261,6 +318,103 @@ class FloatingService : Service() {
         mainView.animate().alpha(alpha).setDuration(150).start()
     }
 
+    /** Smoothly moves the main button window to (x, y). */
+    private fun moveMainTo(x: Int, y: Int, animated: Boolean) {
+        mainMoveAnimator?.cancel()
+        if (x == mainParams.x && y == mainParams.y) return
+        if (!animated) {
+            mainParams.x = x
+            mainParams.y = y
+            windowManager.updateViewLayout(mainView, mainParams)
+            return
+        }
+        val fromX = mainParams.x
+        val fromY = mainParams.y
+        mainMoveAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 180
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { animator ->
+                val t = animator.animatedValue as Float
+                mainParams.x = (fromX + (x - fromX) * t).toInt()
+                mainParams.y = (fromY + (y - fromY) * t).toInt()
+                windowManager.updateViewLayout(mainView, mainParams)
+            }
+            start()
+        }
+    }
+
+    /** Screen area not covered by system bars or the camera cutout. */
+    private fun usableArea(): Rect {
+        val area: Rect
+        if (Build.VERSION.SDK_INT >= 30) {
+            val metrics = windowManager.currentWindowMetrics
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            val bounds = metrics.bounds
+            area = Rect(
+                bounds.left + insets.left,
+                bounds.top + insets.top,
+                bounds.right - insets.right,
+                bounds.bottom - insets.bottom
+            )
+        } else {
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            area = Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        }
+        // Make sure the status bar is always excluded
+        val statusBarId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        if (statusBarId > 0) {
+            area.top = maxOf(area.top, resources.getDimensionPixelSize(statusBarId))
+        }
+        return area
+    }
+
+    /** Decides where "+" and "-" go depending on how close the button is to the edges. */
+    private fun computePlacement(): Placement {
+        val area = usableArea()
+        val location = IntArray(2)
+        mainView.getLocationOnScreen(location)
+        // Screen position of the home spot (the button may still be moving back to it)
+        val x = location[0] + (homeX - mainParams.x)
+        val y = location[1] + (homeY - mainParams.y)
+
+        val nearTop = y - area.top < step
+        val nearBottom = area.bottom - (y + buttonSize) < step
+        val nearLeft = x - area.left < step
+        val nearRight = area.right - (x + buttonSize) < step
+        val onTopOrBottomEdge = nearTop || nearBottom
+        val onSideEdge = nearLeft || nearRight
+
+        return when {
+            // Corner: vertical; the main button steps aside, the button that would
+            // fall outside the screen takes its place
+            onTopOrBottomEdge && onSideEdge ->
+                if (nearTop) {
+                    Placement(0, step, 0, 0, 0, 2 * step)
+                } else {
+                    Placement(0, -step, 0, -2 * step, 0, 0)
+                }
+            // Top or bottom edge: horizontal row along the edge
+            onTopOrBottomEdge -> Placement(0, 0, step, 0, -step, 0)
+            // Anywhere else: vertical
+            else -> Placement(0, 0, 0, -step, 0, step)
+        }
+    }
+
+    /** Where a button starts when it slides out: hidden next to the main button. */
+    private fun hiddenOffset(relativeX: Int, relativeY: Int): Pair<Float, Float> {
+        val size = buttonSize.toFloat()
+        return when {
+            relativeY < 0 -> Pair(0f, size)
+            relativeY > 0 -> Pair(0f, -size)
+            relativeX < 0 -> Pair(size, 0f)
+            else -> Pair(-size, 0f)
+        }
+    }
+
     private fun expand() {
         if (expanded) return
         expanded = true
@@ -268,18 +422,29 @@ class FloatingService : Service() {
         showVolumeLevel()
         setMainStyle(COLOR_ACTIVE, ALPHA_ACTIVE)
 
-        // "+" goes above the main button and "-" below it
-        plusParams.x = mainParams.x
-        plusParams.y = mainParams.y - step
-        minusParams.x = mainParams.x
-        minusParams.y = mainParams.y + step
+        val placement = computePlacement()
+        moveMainTo(homeX + placement.mainX, homeY + placement.mainY, animated = true)
+
+        plusParams.x = homeX + placement.plusX
+        plusParams.y = homeY + placement.plusY
+        minusParams.x = homeX + placement.minusX
+        minusParams.y = homeY + placement.minusY
+        plusHidden = hiddenOffset(
+            placement.plusX - placement.mainX,
+            placement.plusY - placement.mainY
+        )
+        minusHidden = hiddenOffset(
+            placement.minusX - placement.mainX,
+            placement.minusY - placement.mainY
+        )
 
         // Each button starts hidden at the edge next to the main button
         // (the window clips it) and slides out to its place
         if (plusAttached) {
             windowManager.updateViewLayout(plusView, plusParams)
         } else {
-            plusView.translationY = buttonSize.toFloat()
+            plusView.translationX = plusHidden.first
+            plusView.translationY = plusHidden.second
             plusView.alpha = 0f
             windowManager.addView(plusView, plusParams)
             plusAttached = true
@@ -287,7 +452,8 @@ class FloatingService : Service() {
         if (minusAttached) {
             windowManager.updateViewLayout(minusView, minusParams)
         } else {
-            minusView.translationY = -buttonSize.toFloat()
+            minusView.translationX = minusHidden.first
+            minusView.translationY = minusHidden.second
             minusView.alpha = 0f
             windowManager.addView(minusView, minusParams)
             minusAttached = true
@@ -301,6 +467,7 @@ class FloatingService : Service() {
 
     private fun slideIn(view: View) {
         view.animate()
+            .translationX(0f)
             .translationY(0f)
             .alpha(1f)
             .setDuration(180)
@@ -308,14 +475,25 @@ class FloatingService : Service() {
             .start()
     }
 
-    private fun collapse(animated: Boolean = true) {
+    /**
+     * Closes the options. When [restoreHome] is true the main button goes back
+     * to the spot where the user left it (it may have stepped aside in a corner).
+     */
+    private fun collapse(animated: Boolean = true, restoreHome: Boolean = true) {
         if (!expanded) return
         expanded = false
         handler.removeCallbacks(autoCollapse)
+        stopRepeat()
 
         mainView.textSize = 20f
         mainView.text = "♪"
         setMainStyle(COLOR_IDLE, ALPHA_IDLE)
+
+        if (restoreHome) {
+            moveMainTo(homeX, homeY, animated)
+        } else {
+            mainMoveAnimator?.cancel()
+        }
 
         if (!animated) {
             detachPlus()
@@ -323,14 +501,16 @@ class FloatingService : Service() {
             return
         }
         plusView.animate()
-            .translationY(buttonSize.toFloat())
+            .translationX(plusHidden.first)
+            .translationY(plusHidden.second)
             .alpha(0f)
             .setDuration(150)
             .setInterpolator(AccelerateInterpolator())
             .withEndAction { if (!expanded) detachPlus() }
             .start()
         minusView.animate()
-            .translationY(-buttonSize.toFloat())
+            .translationX(minusHidden.first)
+            .translationY(minusHidden.second)
             .alpha(0f)
             .setDuration(150)
             .setInterpolator(AccelerateInterpolator())
@@ -360,6 +540,7 @@ class FloatingService : Service() {
         handler.removeCallbacks(autoCollapse)
         stopRepeat()
         colorAnimator?.cancel()
+        mainMoveAnimator?.cancel()
         if (created) {
             detachPlus()
             detachMinus()

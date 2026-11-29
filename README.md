@@ -15,9 +15,12 @@ Available in English and Spanish (it follows your phone's language).
 ## Features
 
 - Small, semi-transparent button that stays out of the way
-- Tap it to reveal **+** and **−**; it collapses by itself after 3 seconds
+- Tap it and **+** and **−** slide out from it; they collapse by themselves after 3 seconds
+- Hold **+** or **−** to keep changing the volume
 - Drag it anywhere on the screen
-- Controls the media volume and shows the system volume slider
+- Adapts to the screen edges: vertical in the middle of the screen, a horizontal row along the top or bottom edge, and it steps aside in the corners so everything fits
+- Stop it from the notification, without opening the app
+- Controls the media volume and shows the current level (in %) on the main button
 - Works over any app
 
 ## Permissions
@@ -26,6 +29,7 @@ Available in English and Spanish (it follows your phone's language).
 |---|---|
 | Display over other apps (`SYSTEM_ALERT_WINDOW`) | To draw the floating button on top of other apps. You grant it manually the first time. |
 | Foreground service (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`) | To keep the button alive in the background. Shows a minimal, silent notification. |
+| Notifications (`POST_NOTIFICATIONS`, Android 13+) | To show that notification with its **Stop** button. The button works even if you deny it. |
 
 Changing the volume does not require any permission. The app does not request internet, storage, microphone, contacts or anything else.
 
@@ -33,7 +37,7 @@ Changing the volume does not require any permission. The app does not request in
 
 1. Open the app. The first time, Android asks you to allow **Display over other apps**. Enable it and open the app again.
 2. The floating button appears. Tap it to show **+** and **−**.
-3. To turn the button off, open the app again.
+3. To turn the button off, tap **Stop** in the notification or open the app again.
 
 ## Install
 
@@ -56,10 +60,12 @@ The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
 ```
 app/src/main/java/com/floatingvolumebutton/
 ├── MainActivity.kt      Turns the floating button on or off
-└── FloatingService.kt   Draws the button and changes the volume
+└── FloatingService.kt   Draws the buttons, changes the volume and handles the layout
 app/src/main/res/
 ├── values/strings.xml      English texts (default)
-└── values-es/strings.xml   Spanish texts
+├── values-es/strings.xml   Spanish texts
+├── drawable/               App icon and notification icon (vector)
+└── mipmap-anydpi-v26/      Adaptive launcher icon (supports themed icons)
 ```
 
 ## Adding a language

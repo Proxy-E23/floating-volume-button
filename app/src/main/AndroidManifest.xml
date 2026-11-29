@@ -6,8 +6,12 @@
     <!-- Required to keep the button alive in the background -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Android 13+: lets the notification with the Stop button be shown -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <application android:label="@string/app_name">
+    <application
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name">
 
         <activity
             android:name=".MainActivity"

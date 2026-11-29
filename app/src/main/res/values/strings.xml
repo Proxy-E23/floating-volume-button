@@ -6,5 +6,6 @@
     <string name="toast_permission">Enable \"Display over other apps\" and open the app again</string>
     <string name="notification_channel">Volume button</string>
     <string name="notification_title">Floating volume button is active</string>
-    <string name="notification_text">Open the app to turn it off</string>
+    <string name="notification_text">Tap Stop to turn it off</string>
+    <string name="notification_stop">Stop</string>
 </resources>

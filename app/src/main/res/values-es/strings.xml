@@ -6,5 +6,6 @@
     <string name="toast_permission">Activa \"Mostrar sobre otras apps\" y abre la app de nuevo</string>
     <string name="notification_channel">Botón de volumen</string>
     <string name="notification_title">El botón de volumen flotante está activo</string>
-    <string name="notification_text">Abre la app para desactivarlo</string>
+    <string name="notification_text">Toca Detener para desactivarlo</string>
+    <string name="notification_stop">Detener</string>
 </resources>
