@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Floating Volume Button</string>
+    <string name="toast_enabled">Floating button enabled</string>
+    <string name="toast_disabled">Floating button disabled</string>
+    <string name="toast_permission">Enable \"Display over other apps\" and open the app again</string>
+    <string name="notification_channel">Volume button</string>
+    <string name="notification_title">Floating volume button is active</string>
+    <string name="notification_text">Open the app to turn it off</string>
+</resources>
